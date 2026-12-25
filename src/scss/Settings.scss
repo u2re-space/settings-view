@@ -661,6 +661,78 @@
             }
         }
 
+        .explorer-storage {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+            margin-block-start: 0.25rem;
+        }
+
+        .explorer-storage__section {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+
+        .explorer-storage__section[hidden] {
+            display: none !important;
+        }
+
+        .explorer-storage__actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-block: 0.35rem 0.65rem;
+        }
+
+        .explorer-storage__status {
+            white-space: pre-wrap;
+            padding: 0.6rem 0.75rem;
+            border-radius: 10px;
+            background: var(--sv-surface-2, light-dark(#f4f6f8, #12171e));
+            margin-block: 0.25rem 0.5rem;
+        }
+
+        .explorer-storage__mounts {
+            display: grid;
+            gap: 0.45rem;
+            margin-block: 0.25rem 0.75rem;
+        }
+
+        .explorer-storage__empty {
+            margin: 0;
+        }
+
+        .explorer-storage__mount {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.4rem 0.65rem;
+            padding: 0.6rem 0.7rem;
+            border-radius: 10px;
+            background: var(--sv-surface-2, light-dark(#f4f6f8, #12171e));
+            border: 0px solid color-mix(in oklab, var(--sv-outline, light-dark(#c5cdd8, #3d4755)) 45%, transparent);
+        }
+
+        .explorer-storage__mount > span {
+            flex: 1 1 8rem;
+            min-inline-size: 0;
+            overflow-wrap: anywhere;
+            font-weight: 500;
+        }
+
+        .explorer-storage__mount code {
+            opacity: 0.75;
+            font-size: 0.78rem;
+            overflow-wrap: anywhere;
+        }
+
+        .explorer-storage__btn {
+            padding: 0.35rem 0.75rem !important;
+            min-block-size: 2rem;
+            font-size: 0.78rem !important;
+        }
+
         .appearance-swatches {
             display: flex;
             flex-wrap: wrap;
