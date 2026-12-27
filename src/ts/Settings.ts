@@ -75,7 +75,29 @@ import {
     loadSettingsHydratedFromSync,
     persistContributionsViaSync
 } from "./settings-contributions";
-import { androidPackageForSku, apkManifestForSku, isCwspSku, type CwspSku } from "com/config/ecosystem-skus";
+import {
+    androidPackageForSku,
+    apkManifestForSku,
+    isCwspSku,
+    type CwspSku
+} from "com/config/ecosystem-skus";
+import {
+    apkDownloadUrlForSku,
+    apkNameForSku,
+    apkTokenRequiredForSku,
+    crxDownloadUrl,
+    fetchApkReleaseManifest,
+    resolveApkUpdateBase
+} from "com/config/apk-releases";
+import {
+    checkPwaUpdate,
+    forceReloadPwa,
+    getInstalledRelatedApps,
+    installCurrentPwa,
+    installPwaFromManifest,
+    updateCurrentPwa,
+    updateSiblingPwasFromApi
+} from "com/routing/pwa/pwa-install";
 import { requestCapacitorSettingsPermissionsAfterSave } from "boot/capacitor-settings-permissions";
 import { isCapacitorNative } from "boot/capacitor-permissions";
 import { attachSettingsInlineStylesWhenConnected } from "./settings-styles-attach";
@@ -209,7 +231,7 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
 
     const apkUpdateTarget = (
         from?: Element | null
-    ): { sku: CwspSku; packageName: string; manifest: string } => {
+    ): { sku: CwspSku; packageName: string; manifest: string; apkName: string } => {
         const explicit = apkSkuFromEl(from || null);
         const section = canonicalHubSettingsSection(root.dataset.hubSettingsSection || "hub");
         const sku: CwspSku =
@@ -220,7 +242,8 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
         return {
             sku,
             packageName: androidPackageForSku(sku) || "",
-            manifest: apkManifestForSku(sku)
+            manifest: apkManifestForSku(sku),
+            apkName: apkNameForSku(sku)
         };
     };
 
@@ -272,6 +295,11 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
                 : "";
         const src = String(echo.baseUrl || echo.source || "").trim();
         const srcBit = src ? ` · ${src}` : "";
+        if (echo.browser === true) {
+            el.textContent =
+                `Remote: ${remoteName || "?"} (${remoteCode ?? "?"})` + srcBit;
+            return;
+        }
         if (!installed) {
             el.textContent = `Not installed — Download & install to sideload.${remoteBit}${srcBit}`;
             return;
@@ -633,7 +661,11 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
         return loadSettingsHydratedFromSync(() => loadSettings());
     };
 
+    /** Hydrated snapshot for action handlers (ecosystem token may not be in a pruned CWSP tab). */
+    let latestSettings: AppSettings | null = null;
+
     void Promise.resolve(loadSettingsForView()).then((s) => {
+            latestSettings = s;
             if (apiUrl) apiUrl.value = (s?.ai?.baseUrl || "").trim();
             if (apiKey) apiKey.value = (s?.ai?.apiKey || "").trim();
             const savedModel = (s?.ai?.model || "gpt-6-luna").trim();
@@ -810,6 +842,18 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
                     .catch(() => {
                         /* native bridge unavailable */
                     });
+            } else {
+                void getInstalledRelatedApps().then((rows) => {
+                    if (!rows.length) return;
+                    const status = root.querySelector("[data-pwa-status]") as HTMLElement | null;
+                    if (!status) return;
+                    const labels = rows
+                        .map((row) => String(row?.id || row?.url || row?.platform || "").trim())
+                        .filter(Boolean);
+                    if (labels.length) {
+                        status.textContent = `Installed related app${labels.length === 1 ? "" : "s"}: ${labels.slice(0, 4).join(", ")}`;
+                    }
+                });
             }
         })
         .catch(() => {
@@ -1311,18 +1355,332 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
             return;
         }
 
+        const pwaInstallCurrentBtn = t?.closest?.(
+            'button[data-action="pwa-install-current"]'
+        ) as HTMLButtonElement | null;
+        if (pwaInstallCurrentBtn) {
+            // INVARIANT: invoke synchronously inside the click handler to keep transient activation.
+            const pending = installCurrentPwa();
+            setNote("Opening PWA install prompt…", { tone: "warn" });
+            const status = root.querySelector("[data-pwa-status]") as HTMLElement | null;
+            void pending.then((result) => {
+                if (result.ok) {
+                    if (status) {
+                        status.textContent =
+                            result.outcome === "accepted"
+                                ? "PWA install accepted — the app was installed."
+                                : "PWA installed / opened.";
+                    }
+                    setNote("PWA installed or opened.", { tone: "ok" });
+                    return;
+                }
+                if (result.outcome === "aborted") {
+                    if (status) status.textContent = "PWA installation cancelled.";
+                    setNote("PWA installation cancelled.");
+                    return;
+                }
+                if (status) status.textContent = result.error || "PWA install unavailable.";
+                setNote(result.error || "PWA install unavailable in this browser.", { tone: "warn" });
+            });
+            return;
+        }
+
+        const pwaInstallSiblingBtn = t?.closest?.(
+            'button[data-action="pwa-install-sibling"]'
+        ) as HTMLButtonElement | null;
+        if (pwaInstallSiblingBtn) {
+            const manifest = String(pwaInstallSiblingBtn.getAttribute("data-pwa-manifest") || "").trim();
+            const sku = String(pwaInstallSiblingBtn.getAttribute("data-pwa-sku") || "").trim();
+            const openUrl = String(pwaInstallSiblingBtn.getAttribute("data-pwa-open") || "").trim();
+            // INVARIANT: invoke synchronously inside the click handler to keep transient activation.
+            const pending = installPwaFromManifest(manifest);
+            setNote(`Opening ${sku || "PWA"} install prompt…`, { tone: "warn" });
+            const status = pwaInstallSiblingBtn
+                .closest("[data-pwa-sku-row]")
+                ?.querySelector("[data-pwa-family-status]") as HTMLElement | null;
+            void pending.then((result) => {
+                if (result.ok) {
+                    if (status) status.textContent = "Install prompt accepted.";
+                    setNote(`${sku || "PWA"}: install prompt accepted.`, { tone: "ok" });
+                    return;
+                }
+                if (result.outcome === "aborted") {
+                    if (status) status.textContent = "Installation cancelled.";
+                    setNote(`${sku || "PWA"}: installation cancelled.`);
+                    return;
+                }
+                const message = result.error || "PWA install unavailable.";
+                if (status) {
+                    status.textContent = openUrl ? `${message} Open: ${openUrl}` : message;
+                }
+                setNote(`${sku || "PWA"}: ${message}`, { tone: "warn" });
+            });
+            return;
+        }
+
+        const pwaCheckBtn = t?.closest?.(
+            'button[data-action="pwa-update-check"]'
+        ) as HTMLButtonElement | null;
+        const pwaApplyBtn = t?.closest?.(
+            'button[data-action="pwa-update-apply"]'
+        ) as HTMLButtonElement | null;
+        const pwaReloadBtn = t?.closest?.(
+            'button[data-action="pwa-reload"]'
+        ) as HTMLButtonElement | null;
+        if (pwaCheckBtn || pwaApplyBtn || pwaReloadBtn) {
+            void (async () => {
+                const status = root.querySelector("[data-pwa-status]") as HTMLElement | null;
+                try {
+                    if (pwaReloadBtn) {
+                        setNote("Clearing caches and reloading…", { tone: "warn" });
+                        if (status) status.textContent = "Clearing caches and reloading…";
+                        await forceReloadPwa();
+                        return;
+                    }
+                    if (pwaCheckBtn) {
+                        setNote("Checking PWA service worker…", { tone: "warn" });
+                        const result = await checkPwaUpdate();
+                        if (!result.ok) {
+                            if (status) status.textContent = result.error || "Update check failed.";
+                            setNote(result.error || "Update check failed.", { tone: "warn" });
+                            return;
+                        }
+                        if (result.updateAvailable) {
+                            if (status) {
+                                status.textContent = result.waiting
+                                    ? "Update ready — tap Update & reload."
+                                    : "Update downloading/activating — tap Update & reload.";
+                            }
+                            setNote("PWA update available.", { tone: "warn" });
+                        } else {
+                            if (status) status.textContent = result.error || "Already up to date.";
+                            setNote("PWA is already up to date.", { tone: "ok" });
+                        }
+                        return;
+                    }
+                    setNote("Checking and applying PWA update…", { tone: "warn" });
+                    const result = await updateCurrentPwa();
+                    if (!result.ok) {
+                        if (status) status.textContent = result.error || "Update failed.";
+                        setNote(result.error || "Update failed.", { tone: "warn" });
+                        return;
+                    }
+                    if (!result.updateAvailable) {
+                        if (status) status.textContent = result.error || "Already up to date.";
+                        setNote("PWA is already up to date.", { tone: "ok" });
+                        return;
+                    }
+                    if (status) status.textContent = "Update found — reloading…";
+                    setNote("PWA update found — reloading.", { tone: "ok" });
+                } catch (error) {
+                    setNote(String((error as Error)?.message || error), { tone: "err" });
+                }
+            })();
+            return;
+        }
+
+        const pwaSiblingsBtn = t?.closest?.(
+            'button[data-action="pwa-update-siblings"]'
+        ) as HTMLButtonElement | null;
+        if (pwaSiblingsBtn) {
+            void (async () => {
+                const status = root.querySelector("[data-pwa-siblings-status]") as HTMLElement | null;
+                setNote("Updating hosted CWSP PWAs…", { tone: "warn" });
+                if (status) status.textContent = "Querying /api/vds/apps…";
+                try {
+                    const result = await updateSiblingPwasFromApi();
+                    if (!result.ok) {
+                        if (status) status.textContent = result.error || "Hub API unavailable.";
+                        setNote(result.error || "Hub API unavailable.", { tone: "warn" });
+                        return;
+                    }
+                    const summary = result.results
+                        .map((row) => `${row.title}: ${row.status}${row.error ? ` (${row.error})` : ""}`)
+                        .join(" · ");
+                    const updated = result.results.filter((row) => row.status === "updated").length;
+                    if (status) status.textContent = summary || "No same-origin CWSP PWAs found.";
+                    setNote(
+                        updated
+                            ? `${updated} hosted PWA${updated === 1 ? "" : "s"} updated — reload the affected app.`
+                            : summary || "No same-origin CWSP PWAs found.",
+                        { tone: updated ? "ok" : "warn" }
+                    );
+                } catch (error) {
+                    setNote(String((error as Error)?.message || error), { tone: "err" });
+                }
+            })();
+            return;
+        }
+
+        const crxInstallBtn = t?.closest?.(
+            'button[data-action="crx-install"]'
+        ) as HTMLButtonElement | null;
+        if (crxInstallBtn) {
+            const srcEl = root.querySelector('[data-field="shell.apkUpdateSource"]') as HTMLSelectElement | null;
+            const endpointEl = root.querySelector('[data-field="core.endpointUrl"]') as HTMLInputElement | null;
+            const source = String(srcEl?.value || "wan").trim();
+            const endpointUrl = String(endpointEl?.value || "").trim();
+            const base = resolveApkUpdateBase(source, endpointUrl);
+            if (!base) {
+                setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                return;
+            }
+            const url = crxDownloadUrl(base);
+            setNote(`Opening CRX install from ${base}…`, { tone: "ok" });
+            try {
+                globalThis.location?.assign?.(url);
+            } catch {
+                setNote(`Open ${url} in Chrome to install the extension.`, { tone: "warn" });
+            }
+            return;
+        }
+
+        const crxCopyBtn = t?.closest?.(
+            'button[data-action="crx-copy-url"]'
+        ) as HTMLButtonElement | null;
+        if (crxCopyBtn) {
+            const srcEl = root.querySelector('[data-field="shell.apkUpdateSource"]') as HTMLSelectElement | null;
+            const endpointEl = root.querySelector('[data-field="core.endpointUrl"]') as HTMLInputElement | null;
+            const base = resolveApkUpdateBase(
+                String(srcEl?.value || "wan").trim(),
+                String(endpointEl?.value || "").trim()
+            );
+            if (!base) {
+                setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                return;
+            }
+            const url = crxDownloadUrl(base);
+            void navigator.clipboard?.writeText?.(url).then(
+                () => setNote(`CRX link copied: ${url}`, { tone: "ok" }),
+                () => setNote(`Copy failed — CRX link: ${url}`, { tone: "warn" })
+            );
+            return;
+        }
+
         const apkCheckBtn = t?.closest?.('button[data-action="apk-update-check"]') as HTMLButtonElement | null;
         const apkInstallBtn = t?.closest?.('button[data-action="apk-update-install"]') as HTMLButtonElement | null;
         if (apkCheckBtn || apkInstallBtn) {
+            const clicked = (apkInstallBtn || apkCheckBtn) as HTMLElement;
+            const target = apkUpdateTarget(clicked);
+            const versionEl = root.querySelector("[data-apk-local-version]") as HTMLElement | null;
+            const rowHint = clicked
+                .closest("[data-apk-sku-row]")
+                ?.querySelector("[data-apk-local-version]") as HTMLElement | null;
+            const hint = rowHint || versionEl;
+            const native = isCapacitorNative();
+
+            if (!native) {
+                const readBridgeNow = () => {
+                    const srcEl = root.querySelector(
+                        '[data-field="shell.apkUpdateSource"]'
+                    ) as HTMLSelectElement | null;
+                    const endpointEl = root.querySelector(
+                        '[data-field="core.endpointUrl"]'
+                    ) as HTMLInputElement | null;
+                    const tokenEl = root.querySelector(
+                        '[data-field="core.ecosystemToken"]'
+                    ) as HTMLInputElement | null;
+                    const source = String(srcEl?.value || "wan").trim();
+                    const endpointUrl = String(endpointEl?.value || "").trim();
+                    const token =
+                        String(tokenEl?.value || "").trim() || resolveEcosystemToken(latestSettings);
+                    return { source, endpointUrl, token, base: resolveApkUpdateBase(source, endpointUrl) };
+                };
+                const current = readBridgeNow();
+                const base = current.base;
+                if (!base) {
+                    setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                    return;
+                }
+                if (apkInstallBtn && !apkTokenRequiredForSku(target.sku)) {
+                    // Trigger public APK download synchronously in the click handler.
+                    const url = apkDownloadUrlForSku(target.sku, base);
+                    if (!url) {
+                        setNote(`No APK download URL for ${target.sku}.`, { tone: "err" });
+                        return;
+                    }
+                    const anchor = document.createElement("a");
+                    anchor.href = url;
+                    anchor.download = target.apkName || `${target.sku}.apk`;
+                    anchor.rel = "noopener";
+                    document.body.appendChild(anchor);
+                    anchor.click();
+                    anchor.remove();
+                    setNote("APK download started — open it on Android to install or update.", { tone: "ok" });
+                    return;
+                }
+                void (async () => {
+                    setNote(apkInstallBtn ? "Downloading APK…" : "Checking for update…", { tone: "warn" });
+                    try {
+                        const s = await loadSettingsForView();
+                        latestSettings = s;
+                        const token = current.token || resolveEcosystemToken(s);
+                        const endpointUrl = current.endpointUrl || String(s.core?.endpointUrl || "").trim();
+                        const resolvedBase = resolveApkUpdateBase(current.source, endpointUrl) || base;
+                        if (apkInstallBtn) {
+                            const url = apkDownloadUrlForSku(target.sku, resolvedBase);
+                            if (!url) throw new Error(`No APK download URL for ${target.sku}.`);
+                            if (!token) throw new Error(`Ecosystem token required for ${target.sku} APK download.`);
+                            const response = await fetch(url, {
+                                method: "GET",
+                                cache: "no-store",
+                                credentials: "omit",
+                                headers: { "X-API-Key": token, Accept: "application/octet-stream" }
+                            });
+                            if (!response.ok) {
+                                throw new Error(
+                                    response.status === 401 || response.status === 403
+                                        ? `Ecosystem token rejected (HTTP ${response.status}) for ${target.sku} APK.`
+                                        : `HTTP ${response.status} downloading APK`
+                                );
+                            }
+                            const blob = await response.blob();
+                            const blobUrl = URL.createObjectURL(blob);
+                            const anchor = document.createElement("a");
+                            anchor.href = blobUrl;
+                            anchor.download = target.apkName || `${target.sku}.apk`;
+                            anchor.rel = "noopener";
+                            document.body.appendChild(anchor);
+                            anchor.click();
+                            anchor.remove();
+                            globalThis.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                            setNote("APK download started — open it on Android to install or update.", { tone: "ok" });
+                            return;
+                        }
+                        if (apkTokenRequiredForSku(target.sku) && !token) {
+                            throw new Error(`Ecosystem token required for ${target.sku} APK check.`);
+                        }
+                        setNote("Checking gateway APK manifest…", { tone: "warn" });
+                        const remote = await fetchApkReleaseManifest(target.sku, resolvedBase, token);
+                        const remoteCode = apkVersionCode(remote.versionCode);
+                        const remoteName = String(remote.versionName || "").trim();
+                        if (hint) {
+                            paintApkVersion(hint, {
+                                browser: true,
+                                remoteVersionName: remoteName,
+                                remoteVersionCode: remoteCode,
+                                baseUrl: resolvedBase,
+                                source: current.source
+                            });
+                        }
+                        setNote(
+                            `${target.sku}: gateway ${remoteName || "?"} (${remoteCode ?? "?"}) · ${target.manifest}`,
+                            { tone: "ok" }
+                        );
+                    } catch (e) {
+                        setNote(String((e as Error)?.message || e), { tone: "err" });
+                    }
+                })();
+                return;
+            }
+
             const channel = apkInstallBtn ? "app:update:install" : "app:update:check";
             void (async () => {
                 setNote(apkInstallBtn ? "Downloading APK…" : "Checking for update…", { tone: "warn" });
                 try {
-                    const s = await loadSettings();
+                    const s = await loadSettingsForView();
+                    latestSettings = s;
                     const { srcEl, endpointEl, tokenEl, insecureEl } = apkBridgeFields();
-                    const versionEl = root.querySelector(
-                        "[data-apk-local-version]"
-                    ) as HTMLElement | null;
                     const source = resolveApkUpdateSource(s);
                     const endpointUrl = (endpointEl?.value || s.core?.endpointUrl || "").trim();
                     const token =
@@ -1330,8 +1688,6 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
                     const allowInsecureTls =
                         insecureEl?.checked ?? Boolean((s.core as { allowInsecureTls?: boolean })?.allowInsecureTls);
                     const { invokeCwsNative } = await import("com/routing/native/cws-bridge");
-                    const clicked = (apkInstallBtn || apkCheckBtn) as HTMLElement;
-                    const target = apkUpdateTarget(clicked);
                     const result = await invokeCwsNative(channel, {
                         ...target,
                         source,
@@ -1349,11 +1705,6 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
                         setNote(String(err), { tone: "err" });
                         return;
                     }
-                    const rowHint =
-                        clicked.closest("[data-apk-sku-row]")?.querySelector("[data-apk-local-version]") as
-                            | HTMLElement
-                            | null;
-                    const hint = rowHint || versionEl;
                     if (hint && (echo?.localVersionCode != null || echo?.localVersionName || echo?.versionName)) {
                         paintApkVersion(hint, echo, result);
                     }

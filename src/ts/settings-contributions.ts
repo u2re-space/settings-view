@@ -2,8 +2,8 @@
  * Filename: settings-contributions.ts
  * FullPath: modules/views/settings-view/src/ts/settings-contributions.ts
  * FIND:settings-profile
- * Change date and time: 14.30.00_27.08.2026
- * Reason for changes: Document/explorer/process APKs mount Updates; VDS/PWA never show APK install.
+ * Change date and time: 18.45.00_27.12.2026
+ * Reason for changes: Install & Update mounts on PWA hosts too (not APK-only); CRX keeps its own options.
  */
 /**
  * Settings-view glue: mount shared contribution registry tabs into the host UI.
@@ -92,7 +92,7 @@ const isNativeApkHost = (): boolean => {
 export const resolveSettingsSurface = (): SettingsContributionContext["surface"] => {
     try {
         const sku = readCwspSku();
-        // WHY: document PWA stays markdown (no APK tab). Document APK needs capacitor so Updates mounts.
+        // WHY: document PWA stays markdown; its Install & Update panel handles PWA + Android APK targets.
         if (sku === "document") return isNativeApkHost() ? "capacitor" : "markdown";
         if (sku === "process" || sku === "explorer") return isNativeApkHost() ? "capacitor" : "web";
         // WHY: environment profile still runs on a Capacitor APK — Updates needs that surface.
@@ -181,10 +181,7 @@ const contributionVisible = (
     const surfaces = contribution.surfaces;
     if (surfaces?.length && !surfaces.includes(ctx.surface)) return false;
     if (contribution.excludeSurfaces?.includes(ctx.surface)) return false;
-    // INVARIANT: Updates is APK-only — VDS / PWA / CRX must not show install.
-    if (contribution.id === "apk-update" && !isNativeApkHost()) {
-        return false;
-    }
+    // INVARIANT: Install & Update is a PWA/APK/CRX entry point; surface filtering lives on the contribution.
     // INVARIANT: CWSP Control tab belongs to transfer (and CRX/desktop hosts), not sibling APKs.
     if (contribution.id === "cwsp") {
         const sku = ctx.sku || readCwspSku();
@@ -207,7 +204,7 @@ export const mountContributions = (root: HTMLElement, ctx: SettingsContributionC
         /*
          * WHY: Appearance + Workspaces are one settings page — sections only.
          * The workspace contribution still owns grid + pages; its tab is not shown.
-         * INVARIANT: apk-update is always its own Updates tab (launcher and sibling APKs).
+         * INVARIANT: apk-update (Install & Update) is always its own tab (PWA, launcher and sibling APKs).
          */
         if (contribution.id === "workspace") {
             const appearance = root.querySelector<HTMLElement>('[data-tab-panel="appearance"]');
