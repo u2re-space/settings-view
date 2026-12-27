@@ -86,7 +86,9 @@ import {
     apkNameForSku,
     apkTokenRequiredForSku,
     crxDownloadUrl,
+    crxZipDownloadUrl,
     fetchApkReleaseManifest,
+    fetchCrxReleaseManifest,
     resolveApkUpdateBase
 } from "com/config/apk-releases";
 import {
@@ -1526,12 +1528,115 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
                 return;
             }
             const url = crxDownloadUrl(base);
-            setNote(`Opening CRX install from ${base}…`, { tone: "ok" });
+            setNote(`Opening CRX install/update from ${base}… Use Download ZIP if Chrome blocks it.`, { tone: "ok" });
             try {
                 globalThis.location?.assign?.(url);
             } catch {
                 setNote(`Open ${url} in Chrome to install the extension.`, { tone: "warn" });
             }
+            return;
+        }
+
+        const crxCheckBtn = t?.closest?.(
+            'button[data-action="crx-check"]'
+        ) as HTMLButtonElement | null;
+        if (crxCheckBtn) {
+            const srcEl = root.querySelector('[data-field="shell.apkUpdateSource"]') as HTMLSelectElement | null;
+            const endpointEl = root.querySelector('[data-field="core.endpointUrl"]') as HTMLInputElement | null;
+            const base = resolveApkUpdateBase(
+                String(srcEl?.value || "wan").trim(),
+                String(endpointEl?.value || "").trim()
+            );
+            if (!base) {
+                setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                return;
+            }
+            const status =
+                (crxCheckBtn.closest("[data-pwa-sku-row]")?.querySelector("[data-crx-status]") as HTMLElement | null) ||
+                (root.querySelector("[data-crx-status]") as HTMLElement | null);
+            void (async () => {
+                setNote("Checking gateway CRX release…", { tone: "warn" });
+                if (status) status.textContent = "Checking CRX release…";
+                try {
+                    const remote = await fetchCrxReleaseManifest(base);
+                    const remoteVersion = String(remote.version || "").trim() || "?";
+                    const extId = String(remote.extensionId || "").trim();
+                    let installed = "";
+                    try {
+                        const g = globalThis as {
+                            chrome?: { runtime?: { getManifest?: () => { version?: string } } };
+                        };
+                        installed = String(g.chrome?.runtime?.getManifest?.()?.version || "").trim();
+                    } catch {
+                        /* web page cannot read extension version */
+                    }
+                    const cmp = installed ? compareApkVersionName(remoteVersion, installed) : 0;
+                    const state = !installed
+                        ? "installed version not visible on web page"
+                        : cmp > 0
+                          ? `update available: installed ${installed} → gateway ${remoteVersion}`
+                          : `current: installed ${installed} · gateway ${remoteVersion}`;
+                    const text = `Gateway CRX ${remoteVersion}${extId ? ` · id ${extId}` : ""} · ${state}`;
+                    if (status) status.textContent = text;
+                    setNote(text, { tone: installed && cmp > 0 ? "warn" : "ok" });
+                } catch (error) {
+                    const message = String((error as Error)?.message || error || "CRX check failed.");
+                    if (status) status.textContent = message;
+                    setNote(message, { tone: "err" });
+                }
+            })();
+            return;
+        }
+
+        const crxDownloadBtn = t?.closest?.(
+            'button[data-action="crx-download"]'
+        ) as HTMLButtonElement | null;
+        if (crxDownloadBtn) {
+            const srcEl = root.querySelector('[data-field="shell.apkUpdateSource"]') as HTMLSelectElement | null;
+            const endpointEl = root.querySelector('[data-field="core.endpointUrl"]') as HTMLInputElement | null;
+            const base = resolveApkUpdateBase(
+                String(srcEl?.value || "wan").trim(),
+                String(endpointEl?.value || "").trim()
+            );
+            if (!base) {
+                setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                return;
+            }
+            const url = crxDownloadUrl(base);
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "cwsp.crx";
+            anchor.rel = "noopener";
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setNote(`Downloading cwsp.crx from ${base}…`, { tone: "ok" });
+            return;
+        }
+
+        const crxZipBtn = t?.closest?.(
+            'button[data-action="crx-download-zip"]'
+        ) as HTMLButtonElement | null;
+        if (crxZipBtn) {
+            const srcEl = root.querySelector('[data-field="shell.apkUpdateSource"]') as HTMLSelectElement | null;
+            const endpointEl = root.querySelector('[data-field="core.endpointUrl"]') as HTMLInputElement | null;
+            const base = resolveApkUpdateBase(
+                String(srcEl?.value || "wan").trim(),
+                String(endpointEl?.value || "").trim()
+            );
+            if (!base) {
+                setNote("Download source is not allowlisted or empty.", { tone: "err" });
+                return;
+            }
+            const url = crxZipDownloadUrl(base);
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "cwsp-crx.zip";
+            anchor.rel = "noopener";
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setNote(`Downloading CRX ZIP fallback from ${base}…`, { tone: "ok" });
             return;
         }
 
