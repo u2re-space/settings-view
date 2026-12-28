@@ -90,6 +90,11 @@
         pointer-events: auto;
         touch-action: pan-x pan-y;
 
+        .u2-canvas-layer {
+            position: fixed;
+            padding: 0px !important;   
+        }
+
         *,
         *::before,
         *::after {
