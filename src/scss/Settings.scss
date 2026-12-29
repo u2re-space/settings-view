@@ -791,6 +791,44 @@
             padding: 0.15rem;
         }
 
+        .appearance-eyedropper {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            inline-size: 2rem;
+            block-size: 2rem;
+            padding: 0;
+            border: 1px solid color-mix(in oklab, var(--sv-fg, #e8edf2) 20%, transparent);
+            border-radius: 999px;
+            background: var(--sv-surface-2, light-dark(#f4f6fa, #171c24));
+            color: var(--sv-fg, light-dark(#12151a, #e8edf2));
+            cursor: pointer;
+            flex: 0 0 auto;
+        }
+
+        .appearance-eyedropper:hover:not(:disabled) {
+            background: color-mix(in oklab, var(--sv-fg, #e8edf2) 10%, var(--sv-surface-2, #171c24));
+        }
+
+        .appearance-eyedropper:focus-visible {
+            outline: 2px solid var(--sv-accent, var(--color-primary, #5a9ec8));
+            outline-offset: 1px;
+        }
+
+        .appearance-eyedropper:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .appearance-eyedropper ui-icon {
+            --ui-icon-size: 1.15rem;
+            --ui-icon-padding: 0px;
+            --icon-color: currentColor;
+            inline-size: 1.15rem;
+            block-size: 1.15rem;
+            color: currentColor;
+        }
+
         .form-input,
         .form-select {
             display: block;

@@ -82,6 +82,9 @@ export const createAppearanceSection = () => {
                 (s) =>
                 H`<button type="button" class="appearance-swatch" data-color="${s.hex}" title="${s.label}" aria-label="${s.label}" style="background:attr(data-color type(<color>)) !important;"></button>`
       )} <input class="form-input appearance-color-input" type="color" data-field="appearance.color" value="${FALLBACK_BASE_COLOR}" style="order: 90; width: 3rem; inline-size: 3rem; block-size: stretch; height: stretch;"/>
+            <button type="button" class="appearance-eyedropper" data-action="appearance-eyedropper" title="Pick color from screen" aria-label="Pick accent color from screen">
+              <ui-icon icon="eyedropper" icon-style="duotone" aria-hidden="true"></ui-icon>
+            </button>
           </div>
           <label class="appearance-hue">
             <span>Hue</span>
@@ -98,7 +101,7 @@ const SOURCE_HINT: Record<AppearanceColorSource, string> = {
     "material-you": "Android Material You system accent.",
     "system-wallpaper": "Dominant color from the OS desktop wallpaper.",
     "speed-dial": "Dominant color from the Speed Dial wallpaper.",
-    custom: "Manual swatch, hue, or color picker."
+    custom: "Manual swatch, hue, color picker, or EyeDropper."
 };
 
 const hueFromHex = (hex: string): number => {

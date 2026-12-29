@@ -104,6 +104,10 @@ import { requestCapacitorSettingsPermissionsAfterSave } from "boot/capacitor-set
 import { isCapacitorNative } from "boot/capacitor-permissions";
 import { attachSettingsInlineStylesWhenConnected } from "./settings-styles-attach";
 import { highlightCodeFields } from "@fest-lib/fl-ui/markdown/highlight";
+import {
+    pickColorWithHiddenSurface,
+    supportsEyeDropper
+} from "fl-ui/speed-dial/color-picker";
 import "@fest-lib/icon";
 
 export type SettingsViewOptions = {
@@ -384,6 +388,12 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
     const appearanceColorSource = field('[data-field="appearance.colorSource"]') as HTMLSelectElement | null;
     const appearanceHue = field('[data-field="appearance.hue"]') as HTMLInputElement | null;
     const appearanceColor = field('[data-field="appearance.color"]') as HTMLInputElement | null;
+    const appearanceEyedropper = root.querySelector('[data-action="appearance-eyedropper"]') as HTMLButtonElement | null;
+    if (appearanceEyedropper && !supportsEyeDropper()) {
+        appearanceEyedropper.disabled = true;
+        appearanceEyedropper.setAttribute("aria-disabled", "true");
+        appearanceEyedropper.title = "EyeDropper is available in Chrome / Android 17+";
+    }
     const markdownPreset = field('[data-field="appearance.markdown.preset"]') as HTMLSelectElement | null;
     const markdownFontFamily = field('[data-field="appearance.markdown.fontFamily"]') as HTMLSelectElement | null;
     const markdownFontSizePx = field('[data-field="appearance.markdown.fontSizePx"]') as HTMLInputElement | null;
@@ -912,6 +922,24 @@ export const createSettingsView = (opts: SettingsViewOptions) => {
         syncAppearanceColorSource(root, "custom");
         syncAppearanceColorControls(root, next);
         previewAppearanceColor({ color: next, colorSource: "custom" });
+    });
+
+    appearanceEyedropper?.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (appearanceEyedropper.disabled) return;
+        /*
+         * Hide the Settings window/view while sampling so the user can pick the
+         * wallpaper or another surface; restored after the picker settles.
+         */
+        const surface =
+            root.closest<HTMLElement>("ui-window, .env-ui-window") || root;
+        void pickColorWithHiddenSurface(surface).then((hex) => {
+            if (!hex) return;
+            syncAppearanceColorSource(root, "custom");
+            syncAppearanceColorControls(root, hex);
+            previewAppearanceColor({ color: hex, colorSource: "custom" });
+        });
     });
 
     theme?.addEventListener("change", () => {

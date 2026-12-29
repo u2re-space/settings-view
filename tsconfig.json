@@ -69,6 +69,9 @@
             "@fest-lib/fl-ui/markdown/highlight": [
                 "../../projects/fl.ui/src/ui/markdown/highlight.ts"
             ],
+            "fl-ui/*": [
+                "../../projects/fl.ui/src/ui/*"
+            ],
             "@fest-lib/fl-ui/markdown/render": [
                 "../../projects/fl.ui/src/ui/markdown/render.ts"
             ],
